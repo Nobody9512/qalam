@@ -52,7 +52,7 @@ Manba: `:help ui`, `:help ui-startup`, `:help ui-linegrid` (nvim 0.13.0).
 - `nvim_ui_attach`dan keyin kiritish darhol ishlashi shart: init paytida nvim
   savol berib kutib qolishi mumkin.
 - `ext_multigrid` hozircha kerak emas.
-- **Lua → UI:** `rpcnotify(0, "qalam", tur, ma'lumot)`: `state` (tablar, git, xatolar),
+- **Lua → UI:** `rpcnotify(0, "qalam", tur, ma'lumot)`: `state` (tablar, git, xatolar, boshlash sahifasi),
   `pick` (ro'yxat), `files`, `action`. `src/nvim/note.rs` o'qiydi.
 - **UI → Lua:** `require('qalam.<modul>').<funksiya>(...)`. Menyudagi har bir funksiya
   borligini test tekshiradi.
@@ -81,8 +81,11 @@ Dastur juda kam klavish oladi, qolgani o'zgarishsiz nvim yoki terminalga ketadi.
 
 | Amal | Linux | macOS |
 |---|---|---|
-| Editor / Terminal / Claude paneli | `Alt+1/2/3` | `Cmd+1/2/3` |
-| Terminalni ochish-yopish | `` Ctrl+` `` | `` Ctrl+` `` |
+| Editor / Terminal / Claude: ochish, o'tish, yashirish | `Alt+1/2/3` | `Cmd+1/2/3` |
+| Terminal, xuddi shunday | `` Ctrl+` ``, `Ctrl+/` | `Cmd+/`, `` Ctrl+` ``, `Ctrl+/` |
+| Yangi terminal | `Ctrl+Shift+T` | `Cmd+T` |
+| Fokusdagi tab yoki panelni yopish | `Ctrl+Shift+W` | `Cmd+W` |
+| Oldingi / keyingi tab (fayl yoki terminal) | `Ctrl+Shift+[` / `]` | `Cmd+Shift+[` / `]` |
 | Nusxa / qo'yish | `Ctrl+Shift+C/V` | `Cmd+C/V` |
 | Shrift o'lchami | `Ctrl+=` / `Ctrl+-` | `Cmd+=` / `Cmd+-` |
 
@@ -104,7 +107,7 @@ ikkalasi LazyVim odatlariga yaqin. `jk` → `Esc`.
 src/main.rs       ishga tushish
 src/app.rs        oyna, fokus, klavish va sichqonchani taqsimlash
 src/layout.rs     oynani qismlarga bo'lish
-src/ui/           tablar, holat qatori, fayl paneli, qidiruv, menyu, xabarlar
+src/ui/           boshlash sahifasi, tablar, holat qatori, fayl paneli, qidiruv, menyu, xabarlar
 src/render/       wgpu, glyph atlas, shader, ramka belgilari
 src/paint.rs      bitta katak, chiziqlar va kursor
 src/font.rs       shrift va fallback

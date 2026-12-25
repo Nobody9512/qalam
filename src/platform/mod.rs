@@ -13,15 +13,21 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as os;
 
-pub use os::{EMOJI_FONT, shortcut, trash};
+pub use os::{EMOJI_FONT, font_style, shortcut, titlebar, trash, window_attributes};
 
 /// Dastur o'zi oladigan klavishlar. Qolgani nvim yoki terminalga ketadi.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
     FocusEditor,
-    FocusTerminal,
+    /// Ochadi yoki o'tadi; fokus shu panelda bo'lsa yashiradi. `ToggleClaude` ham shunday.
     ToggleTerminal,
     ToggleClaude,
+    NewTerminal,
+    /// Fokus turgan narsani yopadi: terminal yoki fayl tabi, panel.
+    Close,
+    /// Fokus turgan paneldagi tablar.
+    NextTab,
+    PreviousTab,
     Copy,
     Paste,
     FontBigger,

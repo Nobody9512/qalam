@@ -57,11 +57,11 @@ impl Font {
     pub fn load(cfg: &FontConfig, scale: f32) -> Result<Font, crossfont::Error> {
         let mut raster = Rasterizer::new()?;
         let size = Size::new(cfg.size * scale);
-        let regular = raster.load_font(&desc(&cfg.family, false, false), size)?;
+        let regular = load(&mut raster, &cfg.family, false, false, size)?;
         let mut keys = [regular; 4];
         for (i, key) in keys.iter_mut().enumerate().skip(1) {
             // Qalin yoki qiya varianti yo'q bo'lsa, oddiysi ishlatiladi.
-            if let Ok(k) = raster.load_font(&desc(&cfg.family, i & 1 != 0, i & 2 != 0), size) {
+            if let Ok(k) = load(&mut raster, &cfg.family, i & 1 != 0, i & 2 != 0, size) {
                 *key = k;
             }
         }
@@ -92,6 +92,23 @@ impl Font {
 /// Standart holatda rangli chiziladigan (ikki katakli) emoji.
 fn is_emoji(ch: char) -> bool {
     matches!(ch, '\u{231A}'..='\u{2B55}' | '\u{1F000}'..='\u{1FAFF}') && ch.width() == Some(2)
+}
+
+/// Avval uslub nomi bilan (tez), topilmasa belgilari bo'yicha.
+fn load(
+    raster: &mut Rasterizer,
+    family: &str,
+    bold: bool,
+    italic: bool,
+    size: Size,
+) -> Result<FontKey, crossfont::Error> {
+    if let Some(style) = platform::font_style(bold, italic) {
+        let named = FontDesc::new(family, Style::Specific(style.into()));
+        if let Ok(key) = raster.load_font(&named, size) {
+            return Ok(key);
+        }
+    }
+    raster.load_font(&desc(family, bold, italic), size)
 }
 
 fn desc(family: &str, bold: bool, italic: bool) -> FontDesc {

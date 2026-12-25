@@ -12,9 +12,15 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 crossfont = "0.9.0"
 pollster = "1.0.3"
 rmpv = "1.3.1"
+# Terminalda dastur ishlayaptimi (`tcgetpgrp`); `alacritty_terminal` bilan birga keladi.
+rustix = { version = "1.1.7", default-features = false, features = ["std", "termios"] }
 unicode-width = "0.2.3"
 wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "metal", "wgsl", "std"] }
 winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
+
+# Sarlavha qatori balandligi uchun; winit bilan bir xil versiya, daraxtda allaqachon bor.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.2.2", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }
 
 [profile.release]
 lto = "thin"
