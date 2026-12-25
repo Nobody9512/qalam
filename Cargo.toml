@@ -1,0 +1,21 @@
+[package]
+name = "qalam"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+alacritty_terminal = "0.26.0"
+arboard = { version = "3.7.0", default-features = false }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+crossfont = "0.9.0"
+pollster = "1.0.3"
+rmpv = "1.3.1"
+unicode-width = "0.2.3"
+wgpu = { version = "31.0.1", default-features = false, features = ["vulkan", "metal", "wgsl", "std"] }
+winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
