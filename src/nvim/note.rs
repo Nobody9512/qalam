@@ -19,6 +19,10 @@ pub struct State {
     pub errors: u64,
     pub warnings: u64,
     pub servers: String,
+    /// Hech narsa ochilmagan: boshlash sahifasi ko'rinadi.
+    pub start: bool,
+    /// Oxirgi fayllarning to'liq yo'li, faqat `start` paytida.
+    pub recent: Vec<String>,
 }
 
 impl State {
@@ -90,6 +94,14 @@ impl Note {
                 errors: map.number("errors"),
                 warnings: map.number("warnings"),
                 servers: map.text("servers"),
+                start: map.get("start").and_then(Value::as_bool).unwrap_or(false),
+                recent: map
+                    .get("recent")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect(),
             }),
             "pick" => Note::Pick {
                 title: map.text("title"),

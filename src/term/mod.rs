@@ -1,6 +1,8 @@
 //! Terminal paneli: PTY va `alacritty_terminal`. O'qish va tahlil uning o'z threadida.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -29,6 +31,7 @@ use crate::theme;
 #[derive(Clone)]
 struct Listener {
     panel: Panel,
+    id: u32,
     wake: EventLoopProxy<Wake>,
     clipboard: Sender<clipboard::Request>,
     pty: Arc<OnceLock<EventLoopSender>>,
@@ -47,8 +50,14 @@ impl EventListener for Listener {
     // PTY threadida, `Term` qulflangan holda chaqiriladi.
     fn send_event(&self, event: Event) {
         match event {
-            Event::Wakeup => drop(self.wake.send_event(Wake::TermRedraw)),
-            Event::Exit => drop(self.wake.send_event(Wake::TermExit(self.panel))),
+            Event::Wakeup => drop(self.wake.send_event(Wake::TermRedraw(self.panel, self.id))),
+            Event::Exit => drop(self.wake.send_event(Wake::TermExit(self.panel, self.id))),
+            Event::Title(title) if self.panel == Panel::Terminal => {
+                let _ = self.wake.send_event(Wake::TermTitle(self.id, title));
+            }
+            Event::ResetTitle if self.panel == Panel::Terminal => {
+                let _ = self.wake.send_event(Wake::TermTitle(self.id, String::new()));
+            }
             Event::PtyWrite(text) => self.write(text),
             Event::ClipboardStore(_, text) => {
                 let _ = self.clipboard.send(clipboard::Request::Copy(text));
@@ -86,6 +95,8 @@ impl Dimensions for Size {
 /// Panelda nima ishlaydi.
 pub struct Program {
     pub panel: Panel,
+    /// Bitta paneldagi terminallarni ajratadi.
+    pub id: u32,
     /// Dastur va argumentlari; `None` — foydalanuvchining shell'i.
     pub command: Option<(String, Vec<String>)>,
     pub env: Vec<(String, String)>,
@@ -95,6 +106,9 @@ pub struct Terminal {
     term: Arc<FairMutex<Term<Listener>>>,
     pty: EventLoopSender,
     size: Arc<Mutex<WindowSize>>,
+    /// PTY'ning bizdagi uchi va unda birinchi ochilgan jarayon.
+    master: File,
+    child: u32,
 }
 
 impl Terminal {
@@ -109,6 +123,7 @@ impl Terminal {
         let size = Arc::new(Mutex::new(window));
         let listener = Listener {
             panel: program.panel,
+            id: program.id,
             wake,
             clipboard,
             pty: Arc::new(OnceLock::new()),
@@ -131,6 +146,7 @@ impl Terminal {
             ..Default::default()
         };
         let pty = tty::new(&options, window, 0)?;
+        let (master, child) = (pty.file().try_clone()?, pty.child().id());
         let config = Config { kitty_keyboard: true, ..Config::default() };
         let dimensions = Size { cols: rect.cols, rows: rect.rows };
         let term = Arc::new(FairMutex::new(Term::new(config, &dimensions, listener.clone())));
@@ -138,7 +154,26 @@ impl Terminal {
         let sender = events.channel();
         let _ = listener.pty.set(sender.clone());
         events.spawn();
-        Ok(Terminal { term, pty: sender, size })
+        Ok(Terminal { term, pty: sender, size, master, child })
+    }
+
+    /// PTY yopiladi, undagi dasturlar `SIGHUP` oladi.
+    pub fn close(&self) {
+        let _ = self.pty.send(Msg::Shutdown);
+    }
+
+    /// Shell'dan boshqa dastur ishlayotganini aniqlaydi. `ps`ni kutadi: alohida threadda
+    /// chaqiriladi. Bilib bo'lmasa — ishlayapti.
+    pub fn busy_check(&self) -> impl FnOnce() -> bool + Send + 'static {
+        let (master, child) = (self.master.try_clone(), self.child.to_string());
+        move || {
+            let front = master.and_then(|fd| Ok(rustix::termios::tcgetpgrp(&fd)?));
+            let Ok(front) = front.map(|pid| pid.as_raw_nonzero().to_string()) else { return true };
+            // Mac'da shell `login` ichida ochiladi: oldingi jarayon uning bolasi.
+            let parent = Command::new("ps").args(["-o", "ppid=", "-p", &front]).output();
+            let parent = parent.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+            front != child && parent.map_or(true, |p| p != child)
+        }
     }
 
     pub fn resize(&self, rect: Rect, cell: (u32, u32)) {

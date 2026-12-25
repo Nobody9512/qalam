@@ -113,12 +113,40 @@ function M.buffers()
   ui.pick_locations("Ochiq fayllar", items)
 end
 
+-- Shu sessiyada ochilgan fayllar, yangisi oxirida. Yopilgan tabning buferi o'chib ketadi,
+-- `v:oldfiles` esa faqat ishga tushganda o'qiladi.
+local visited = {}
+require("qalam.options").on("BufEnter", function(ev)
+  local path = vim.api.nvim_buf_get_name(ev.buf)
+  if path ~= "" and vim.bo[ev.buf].buftype == "" then
+    visited = vim.tbl_filter(function(p)
+      return p ~= path
+    end, visited)
+    visited[#visited + 1] = path
+  end
+end)
+
+--- Mavjud fayllar, yangisi birinchi: shu sessiyadagilar, keyin avvalgilari.
+function M.recent_files()
+  -- Ochiq turgan faylning o'zi kerak emas.
+  local seen, paths = { [vim.api.nvim_buf_get_name(0)] = true }, {}
+  local all = vim.iter(visited):rev():totable()
+  for _, path in ipairs(vim.list_extend(all, vim.v.oldfiles)) do
+    if not seen[path] then
+      seen[path] = true
+      local stat = vim.uv.fs_stat(path)
+      if stat and stat.type == "file" then
+        paths[#paths + 1] = path
+      end
+    end
+  end
+  return paths
+end
+
 function M.recent()
   local items = {}
-  for _, path in ipairs(vim.v.oldfiles) do
-    if vim.uv.fs_stat(path) then
-      items[#items + 1] = { text = vim.fn.fnamemodify(path, ":~:."), path = path }
-    end
+  for _, path in ipairs(M.recent_files()) do
+    items[#items + 1] = { text = vim.fn.fnamemodify(path, ":~:."), path = path }
   end
   ui.pick_locations("Oxirgi fayllar", items)
 end

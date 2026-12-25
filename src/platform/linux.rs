@@ -6,6 +6,7 @@ use std::process::Command;
 use std::{env, fs, io};
 
 use winit::keyboard::{KeyCode, ModifiersState};
+use winit::window::{Window, WindowAttributes};
 
 use super::Shortcut;
 
@@ -22,13 +23,31 @@ pub fn nvim_command() -> Option<Command> {
     })
 }
 
+/// Aniq uslub nomi kerak emas: fontconfig o'zi topadi.
+pub fn font_style(_bold: bool, _italic: bool) -> Option<&'static str> {
+    None
+}
+
+pub fn window_attributes(attrs: WindowAttributes) -> WindowAttributes {
+    attrs
+}
+
+/// Sarlavhani oyna menejeri chizadi.
+pub fn titlebar(_: &Window) -> u32 {
+    0
+}
+
 pub fn shortcut(key: KeyCode, mods: ModifiersState) -> Option<Shortcut> {
     const CTRL_SHIFT: ModifiersState = ModifiersState::CONTROL.union(ModifiersState::SHIFT);
     Some(match (mods, key) {
         (ModifiersState::ALT, KeyCode::Digit1) => Shortcut::FocusEditor,
-        (ModifiersState::ALT, KeyCode::Digit2) => Shortcut::FocusTerminal,
+        (ModifiersState::ALT, KeyCode::Digit2) => Shortcut::ToggleTerminal,
         (ModifiersState::ALT, KeyCode::Digit3) => Shortcut::ToggleClaude,
         (ModifiersState::CONTROL, KeyCode::Backquote | KeyCode::Slash) => Shortcut::ToggleTerminal,
+        (CTRL_SHIFT, KeyCode::KeyT) => Shortcut::NewTerminal,
+        (CTRL_SHIFT, KeyCode::KeyW) => Shortcut::Close,
+        (CTRL_SHIFT, KeyCode::BracketRight) => Shortcut::NextTab,
+        (CTRL_SHIFT, KeyCode::BracketLeft) => Shortcut::PreviousTab,
         (CTRL_SHIFT, KeyCode::KeyC) => Shortcut::Copy,
         (CTRL_SHIFT, KeyCode::KeyV) => Shortcut::Paste,
         (ModifiersState::CONTROL, KeyCode::Equal) => Shortcut::FontBigger,

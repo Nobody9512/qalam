@@ -7,6 +7,7 @@ pub mod input;
 pub mod menu;
 pub mod overlay;
 pub mod picker;
+pub mod start;
 pub mod tree;
 
 use unicode_width::UnicodeWidthChar;

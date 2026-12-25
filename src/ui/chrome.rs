@@ -81,6 +81,14 @@ pub fn close_at(tabs: &[Tab], x: f64) -> Option<i64> {
     tabs.iter().find(hit).map(|t| t.id)
 }
 
+/// Tugmalar va nomni macOS ustidan o'zi chizadi.
+pub fn draw_titlebar(scene: &mut Scene, area: Area) {
+    if area.h > 0 {
+        scene.back(area.x, area.y, area.w, area.h, theme::TITLEBAR);
+        scene.back(area.x, area.bottom() - 1, area.w, 1, theme::DIVIDER);
+    }
+}
+
 /// `hovered` — sichqoncha qaysi tabning `×` belgisi ustida.
 pub fn draw_tabs(scene: &mut Scene, area: Area, state: &State, hovered: Option<i64>) {
     let cell = scene.cell();
@@ -113,6 +121,60 @@ pub fn draw_tabs(scene: &mut Scene, area: Area, state: &State, hovered: Option<i
         };
         scene.glyph(tab.close, y, mark, false, false, color);
         scene.back(tab.x + tab.w - 1, area.y + 8, 1, area.h - 16, theme::DIVIDER);
+    }
+}
+
+/// Terminal tablari qatoridagi bosiladigan joy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShellTab {
+    Shell(usize),
+    New,
+}
+
+/// Har bir joyning chap chegarasi, kengligi va yozuvi. Ko'p bo'lsa nomlar qisqaradi.
+pub fn shell_tabs(
+    titles: &[&str],
+    area: Area,
+    cell_width: u32,
+) -> Vec<(i32, i32, ShellTab, String)> {
+    let cw = cell_width as i32;
+    // `+` tugmasiga 3 katak; tabda nomdan tashqari raqam va oraliqlar.
+    let share = (area.w as i32 / cw - 3) / titles.len().max(1) as i32;
+    let room = (share - 5).clamp(0, 22) as usize;
+    let mut x = area.x;
+    let mut tabs = Vec::new();
+    let labels = titles.iter().enumerate().map(|(i, title)| {
+        let name: String = match width(title) > room {
+            true if room < 3 => String::new(),
+            true => title.chars().take(room - 1).chain(['…']).collect(),
+            false => (*title).to_owned(),
+        };
+        (ShellTab::Shell(i), format!("{} {name}", i + 1).trim_end().to_owned())
+    });
+    for (tab, label) in labels.chain([(ShellTab::New, "+".to_owned())]) {
+        let w = (width(&label) as i32 + 2) * cw;
+        tabs.push((x, w, tab, label));
+        x += w;
+    }
+    tabs
+}
+
+pub fn draw_shells(scene: &mut Scene, area: Area, titles: &[&str], active: usize) {
+    let cell = scene.cell();
+    let cw = cell.width as i32;
+    scene.back(area.x, area.y, area.w, area.h, theme::CHROME);
+    let y = area.y + (area.h - cell.height) as i32 / 2;
+    for (x, w, tab, label) in shell_tabs(titles, area, cell.width) {
+        let style = match tab {
+            ShellTab::Shell(i) if i == active => {
+                scene.back(x, area.y, w as u32, area.h, theme::BACKGROUND);
+                scene.back(x, area.y, w as u32, 2, theme::GOLD);
+                bold(theme::BRIGHT)
+            }
+            ShellTab::Shell(_) => plain(theme::MUTED),
+            ShellTab::New => bold(theme::GOLD),
+        };
+        text(scene, x + cw, y, width(&label), &label, style);
     }
 }
 
@@ -201,6 +263,20 @@ mod tests {
         assert_eq!(labels(&s), ["x/mod.rs", "y/mod.rs", "main.rs", "Nomsiz"]);
         let s = state(&["/a/x/mod.rs", "claude:///a/x/mod.rs"], 0);
         assert_eq!(labels(&s), ["mod.rs", "✻ mod.rs"]);
+    }
+
+    #[test]
+    fn shell_tabs_fit() {
+        let area = Area { x: 100, y: 0, w: 800, h: 30 };
+        for count in [1, 2, 5, 12] {
+            let titles = vec!["cargo run --release -- papka"; count];
+            let tabs = shell_tabs(&titles, area, 10);
+            assert_eq!(tabs.len(), count + 1);
+            assert_eq!(tabs[count].2, ShellTab::New);
+            assert!(tabs.windows(2).all(|t| t[0].0 + t[0].1 == t[1].0));
+            assert!(tabs[count].0 + tabs[count].1 <= area.right(), "{count}");
+        }
+        assert_eq!(shell_tabs(&["zsh"], area, 10)[0].3, "1 zsh");
     }
 
     #[test]

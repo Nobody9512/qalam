@@ -33,7 +33,7 @@ Wayland'ga maxsus ish (ishlasa yaxshi, lekin sinalmaydi).
 | RAM: Qalam + nvim + bitta terminal, LSP va Claude'siz | < 150 MB | ~81 MB PSS |
 | Bo'sh turganda CPU | ~0% | 0 tick / 10 s |
 | Tugma bosilishi → kadr GPU'ga topshirilishi, p95 | < 8 ms | 7,1–8,0 ms (chegarada) |
-| Ishga tushish → birinchi kadr | < 200 ms | 79–86 ms |
+| Ishga tushish → birinchi kadr | < 200 ms | 79–86 ms; Mac'da 158–181 ms |
 | Yozish kechikishi Ghostty + nvim'ga nisbatan | yomon emas | o'lchanmagan |
 
 Kechikishning p50 qiymati ~4,5 ms. Undan nvim javobi p50 1,6 ms, p95 4,1 ms; kadr chizish

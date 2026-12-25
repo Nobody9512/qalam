@@ -34,7 +34,7 @@ use crate::ui::input::Edit;
 use crate::ui::menu::{self, Action, Menu};
 use crate::ui::picker::{self, Picker, Source};
 use crate::ui::tree::{Ask, Row, Tree};
-use crate::ui::{chrome, overlay};
+use crate::ui::{chrome, overlay, start};
 
 const FONT_STEP: f32 = 0.5;
 
@@ -43,8 +43,13 @@ const FONT_STEP: f32 = 0.5;
 pub enum Wake {
     NvimRedraw,
     NvimExit,
-    TermRedraw,
-    TermExit(Panel),
+    /// Panel va undagi terminal raqami.
+    TermRedraw(Panel, u32),
+    TermExit(Panel, u32),
+    /// Yopilayotgan terminalda dastur ishlayaptimi.
+    TermBusy(u32, bool),
+    /// Dastur o'rnatgan sarlavha.
+    TermTitle(u32, String),
     /// Savatga tashlash natijasi.
     Trashed(PathBuf, Result<(), String>),
     Paste(String),
@@ -64,6 +69,13 @@ pub enum Panel {
     Tree,
 }
 
+/// Terminal panelidagi bitta tab.
+struct Shell {
+    id: u32,
+    title: String,
+    terminal: Terminal,
+}
+
 /// Hamma klavishni oladigan suzuvchi oyna.
 enum Overlay {
     Menu(Menu),
@@ -74,6 +86,8 @@ enum Overlay {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Tabs,
+    /// Terminal tablari.
+    Shells,
     Tree,
     /// Panel, qator, ustun, katakning qaysi yarmi.
     Grid(Panel, usize, usize, Side),
@@ -96,6 +110,9 @@ struct Held {
     keys: VecDeque<(KeyEvent, ModifiersState)>,
 }
 
+/// Band terminalni yopish uchun ikkinchi bosish shu vaqt ichida bo'lishi kerak.
+const CONFIRM: Duration = Duration::from_secs(4);
+
 /// Shuncha vaqt javob bo'lmasa `Esc` va `Ctrl+C` navbatni bekor qiladi.
 const STUCK: Duration = Duration::from_secs(2);
 
@@ -110,12 +127,16 @@ struct Mouse {
     scroll: f64,
     /// Qaysi tabning `×` belgisi ustida.
     close: Option<i64>,
+    /// Boshlash sahifasining qaysi qatori ustida.
+    start: Option<start::Item>,
 }
 
 struct View {
     window: Arc<Window>,
     renderer: Renderer,
     layout: Layout,
+    /// Shrift shu masshtabda yuklangan.
+    scale: f64,
     frame_time: Duration,
 }
 
@@ -123,7 +144,12 @@ pub struct App {
     proxy: EventLoopProxy<Wake>,
     clipboard: Sender<clipboard::Request>,
     nvim: Nvim,
-    terminal: Option<Terminal>,
+    shells: Vec<Shell>,
+    /// Ko'rinib turgan terminal: `shells`dagi o'rni.
+    shell: usize,
+    next_shell: u32,
+    /// Band terminalni yopish so'ralgan: raqami va vaqti.
+    closing: Option<(u32, Instant)>,
     claude: Option<Terminal>,
     open: Open,
     focus: Panel,
@@ -155,13 +181,17 @@ impl App {
             open: Open { tree: tree_open, ..Open::default() },
             overlay: None,
             held: None,
-            state: State::default(),
+            // Birinchi kadrdayoq bo'sh bufer emas, boshlash sahifasi ko'rinsin.
+            state: State { start: tree_open, ..State::default() },
             dismissed: None,
             toast_until: None,
             clipboard: clipboard::spawn(proxy.clone()),
             proxy,
             nvim,
-            terminal: None,
+            shells: Vec::new(),
+            shell: 0,
+            next_shell: 1,
+            closing: None,
             claude: None,
             focus: if tree_open { Panel::Tree } else { Panel::Editor },
             font: FontConfig {
@@ -180,6 +210,7 @@ impl App {
                 last_click: None,
                 scroll: 0.0,
                 close: None,
+                start: None,
             },
             dirty: false,
             last_frame: None,
@@ -199,12 +230,14 @@ impl App {
             .with_title("Qalam")
             .with_transparent(true)
             .with_maximized(true);
-        let window = Arc::new(el.create_window(attrs)?);
-        let font = Font::load(&self.font, window.scale_factor() as f32)?;
+        let window = Arc::new(el.create_window(platform::window_attributes(attrs))?);
+        window.set_visible(true);
+        let scale = window.scale_factor();
+        let font = Font::load(&self.font, scale as f32)?;
         let cell = font.cell;
         let renderer = Renderer::new(window.clone(), font)?;
         let (w, h) = renderer.size();
-        let layout = Layout::new(w, h, cell, self.open);
+        let layout = Layout::new(w, h, platform::titlebar(&window), cell, self.open);
         self.nvim.attach(layout.editor.cols, layout.editor.rows);
         perf::bench(self.proxy.clone());
         let millihertz = window
@@ -213,7 +246,7 @@ impl App {
             .filter(|r| *r > 0)
             .unwrap_or(60_000);
         let frame_time = Duration::from_secs_f64(1000.0 / millihertz as f64);
-        Ok(View { window, renderer, layout, frame_time })
+        Ok(View { window, renderer, layout, scale, frame_time })
     }
 
     /// Oyna, shrift yoki panellar o'zgargach joylashuvni qayta hisoblaydi.
@@ -221,13 +254,14 @@ impl App {
         let Some(view) = &mut self.view else { return };
         let (w, h) = view.renderer.size();
         let cell = view.renderer.scene.cell();
-        let new = Layout::new(w, h, cell, self.open);
+        let new = Layout::new(w, h, platform::titlebar(&view.window), cell, self.open);
         let old = std::mem::replace(&mut view.layout, new);
         if (old.editor.cols, old.editor.rows) != (new.editor.cols, new.editor.rows) {
             self.nvim.resize(new.editor.cols, new.editor.rows);
         }
-        for (terminal, place) in [(&self.terminal, new.terminal), (&self.claude, new.claude)] {
-            if let (Some(terminal), Some((_, rect))) = (terminal, place) {
+        let shells = self.shells.iter().map(|s| (&s.terminal, new.terminal));
+        for (terminal, place) in shells.chain(self.claude.iter().map(|c| (c, new.claude))) {
+            if let Some((_, rect)) = place {
                 terminal.resize(rect, (cell.width, cell.height));
             }
         }
@@ -236,6 +270,8 @@ impl App {
         if self.focus == Panel::Claude && new.claude.is_none() {
             self.set_focus(Panel::Editor);
         }
+        // Sichqoncha joyida turibdi, ostidagi narsa surildi.
+        self.hover();
     }
 
     fn set_focus(&mut self, panel: Panel) {
@@ -259,7 +295,7 @@ impl App {
 
     fn term(&self, panel: Panel) -> Option<&Terminal> {
         match panel {
-            Panel::Terminal => self.terminal.as_ref(),
+            Panel::Terminal => self.shells.get(self.shell).map(|s| &s.terminal),
             Panel::Claude => self.claude.as_ref(),
             Panel::Editor | Panel::Tree => None,
         }
@@ -304,7 +340,7 @@ impl App {
                     // Claude faylni diff ko'rsatmasdan yozadi. `Shift+Tab` almashtiradi.
                     let args = ["--permission-mode", "default"].map(String::from).to_vec();
                     let command = Some((path.to_string_lossy().into_owned(), args));
-                    let program = Program { panel: Panel::Claude, command, env };
+                    let program = Program { panel: Panel::Claude, id: 0, command, env };
                     Terminal::spawn(program, rect, size, self.proxy.clone(), self.clipboard.clone())
                         .map_err(|e| e.to_string())
                 });
@@ -325,6 +361,11 @@ impl App {
     }
 
     fn open_terminal(&mut self) {
+        self.show_terminal(false);
+    }
+
+    /// `new` — ochiq terminallar yoniga yana bittasi.
+    fn show_terminal(&mut self, new: bool) {
         self.open.terminal = true;
         self.relayout();
         let Some(view) = &self.view else { return };
@@ -332,20 +373,119 @@ impl App {
             self.open.terminal = false;
             return;
         };
-        if self.terminal.is_none() {
+        if new || self.shells.is_empty() {
             let cell = view.renderer.scene.cell();
             let size = (cell.width, cell.height);
-            let program = Program { panel: Panel::Terminal, command: None, env: vec![] };
+            let id = self.next_shell;
+            let program = Program { panel: Panel::Terminal, id, command: None, env: vec![] };
             match Terminal::spawn(program, rect, size, self.proxy.clone(), self.clipboard.clone()) {
-                Ok(terminal) => self.terminal = Some(terminal),
+                Ok(terminal) => {
+                    self.next_shell += 1;
+                    self.shells.push(Shell { id, title: shell_title(""), terminal });
+                    self.switch_shell(self.shells.len() - 1);
+                }
                 Err(e) => {
                     eprintln!("qalam: terminal ochilmadi: {e}");
-                    self.close_terminal();
-                    return;
+                    if self.shells.is_empty() {
+                        self.close_terminal();
+                    }
+                    return self.warn(&format!("Terminal ochilmadi: {e}"));
                 }
             }
         }
         self.set_focus(Panel::Terminal);
+    }
+
+    fn switch_shell(&mut self, index: usize) {
+        if index == self.shell || index >= self.shells.len() {
+            return;
+        }
+        let focused = self.focus == Panel::Terminal;
+        if let Some(old) = self.term(Panel::Terminal).filter(|_| focused) {
+            old.focus(false);
+        }
+        self.shell = index;
+        if let Some(new) = self.term(Panel::Terminal).filter(|_| focused) {
+            new.focus(true);
+        }
+        self.dirty = true;
+    }
+
+    /// Fokus turgan narsani yopadi.
+    fn close_focused(&mut self) {
+        match self.focus {
+            Panel::Terminal => self.close_shell(),
+            Panel::Claude => self.toggle_claude(),
+            Panel::Tree => self.toggle_tree(),
+            // Boshlash sahifasida yopiladigan narsa yo'q.
+            Panel::Editor if self.state.start => {}
+            Panel::Editor => self.run("actions.buffer_close", vec![]),
+        }
+    }
+
+    /// Dastur ishlab turgan bo'lsa ikkinchi marta bosish kerak.
+    fn close_shell(&mut self) {
+        let Some(Shell { id, terminal, .. }) = self.shells.get(self.shell) else { return };
+        let id = *id;
+        if self.closing.take().is_some_and(|(asked, at)| asked == id && at.elapsed() < CONFIRM) {
+            terminal.close();
+            return self.shell_exited(id);
+        }
+        let (busy, wake) = (terminal.busy_check(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let _ = wake.send_event(Wake::TermBusy(id, busy()));
+        });
+    }
+
+    fn shell_checked(&mut self, id: u32, busy: bool) {
+        let Some(shell) = self.shells.iter().find(|s| s.id == id) else { return };
+        if busy {
+            self.warn(&format!("{} ishlayapti. Yopish uchun yana bir marta bosing", shell.title));
+            self.closing = Some((id, Instant::now()));
+        } else {
+            shell.terminal.close();
+            self.shell_exited(id);
+        }
+    }
+
+    /// Terminalda — terminallar, qolgan joyda — ochiq fayllar orasida.
+    fn cycle_tab(&mut self, back: bool) {
+        match self.focus {
+            Panel::Terminal => self.cycle_shell(back),
+            Panel::Claude => {}
+            Panel::Editor | Panel::Tree => {
+                self.nvim.command(if back { "silent! bprevious" } else { "silent! bnext" });
+                self.set_focus(Panel::Editor);
+            }
+        }
+    }
+
+    /// Keyingi yoki oldingi terminal, aylana bo'ylab.
+    fn cycle_shell(&mut self, back: bool) {
+        let count = self.shells.len().max(1);
+        self.switch_shell((self.shell + if back { count - 1 } else { 1 }) % count);
+        self.open_terminal();
+    }
+
+    /// Shell tugadi: tabi yopiladi, oxirgisi bo'lsa panel ham.
+    fn shell_exited(&mut self, id: u32) {
+        let Some(index) = self.shells.iter().position(|s| s.id == id) else { return };
+        let current = index == self.shell;
+        self.shells.remove(index);
+        if index < self.shell || self.shell == self.shells.len() {
+            self.shell = self.shell.saturating_sub(1);
+        }
+        self.dirty = true;
+        let focused = self.focus == Panel::Terminal;
+        if self.shells.is_empty() {
+            self.open.terminal = false;
+            self.relayout();
+            if focused {
+                self.set_focus(Panel::Editor);
+            }
+        } else if let Some(next) = self.term(Panel::Terminal).filter(|_| current && focused) {
+            next.focus(true);
+        }
     }
 
     /// Panelni yashiradi, shell ishlashda davom etadi.
@@ -439,6 +579,7 @@ impl App {
             Action::Grep => self.open_picker("Matn", Source::Grep),
             Action::ToggleTree => self.toggle_tree(),
             Action::ToggleTerminal => self.shortcut(Shortcut::ToggleTerminal),
+            Action::NewTerminal => self.show_terminal(true),
             Action::Claude => self.toggle_claude(),
             Action::NewFile if self.focus == Panel::Tree => self.tree.create(),
             Action::NewFile => self.act(Action::Lua("actions.new")),
@@ -558,12 +699,20 @@ impl App {
     fn shortcut(&mut self, shortcut: Shortcut) {
         if self.overlay.is_some() && !matches!(shortcut, Shortcut::Paste | Shortcut::Copy) {
             self.close_overlay();
+            if shortcut == Shortcut::Close {
+                return;
+            }
         }
         match shortcut {
             Shortcut::FocusEditor => self.set_focus(Panel::Editor),
-            Shortcut::FocusTerminal => self.open_terminal(),
-            Shortcut::ToggleTerminal if self.open.terminal => self.close_terminal(),
+            Shortcut::ToggleTerminal if self.open.terminal && self.focus == Panel::Terminal => {
+                self.close_terminal();
+            }
             Shortcut::ToggleTerminal => self.open_terminal(),
+            Shortcut::NewTerminal => self.show_terminal(true),
+            Shortcut::Close => self.close_focused(),
+            Shortcut::NextTab => self.cycle_tab(false),
+            Shortcut::PreviousTab => self.cycle_tab(true),
             Shortcut::ToggleClaude => self.toggle_claude(),
             Shortcut::Copy => self.copy(),
             Shortcut::Paste => drop(self.clipboard.send(clipboard::Request::Paste)),
@@ -601,7 +750,8 @@ impl App {
 
     fn reload_font(&mut self) {
         let Some(view) = &mut self.view else { return };
-        match Font::load(&self.font, view.window.scale_factor() as f32) {
+        view.scale = view.window.scale_factor();
+        match Font::load(&self.font, view.scale as f32) {
             Ok(font) => view.renderer.set_font(font),
             Err(e) => eprintln!("qalam: shrift: {e}"),
         }
@@ -626,6 +776,9 @@ impl App {
         {
             return self.shortcut(shortcut);
         }
+        if let Some(path) = self.recent_key(&press) {
+            return self.ask(Ask::Open(path));
+        }
         if self.overlay.is_some() || self.focus == Panel::Tree {
             return self.ui_key(&press, event.repeat);
         }
@@ -648,6 +801,58 @@ impl App {
         }
     }
 
+    /// Boshlash sahifasidagi raqam: oxirgi fayl. Fokus fayl panelida bo'lsa ham ishlaydi.
+    fn recent_key(&self, press: &Press) -> Option<PathBuf> {
+        let digit: usize = press.text.filter(|_| press.mods.is_empty())?.parse().ok()?;
+        let free = match self.focus {
+            Panel::Tree => self.tree.idle(),
+            Panel::Editor => true,
+            Panel::Terminal | Panel::Claude => false,
+        };
+        if !free || self.overlay.is_some() {
+            return None;
+        }
+        let ui = self.nvim.ui.lock().unwrap();
+        // `d3`, `:3` yoki savolga javob bo'lsa raqam nvim'niki.
+        let idle = ui.mode_name == "normal" && ui.showcmd.trim().is_empty();
+        if !idle || !ui.cmdline.is_empty() || !start::shown(&self.state, &ui) {
+            return None;
+        }
+        self.state.recent.get(digit.checked_sub(1)?).map(PathBuf::from)
+    }
+
+    /// Sichqoncha boshlash sahifasining qaysi qatori ustida.
+    fn start_at(&self) -> Option<start::Item> {
+        let view = self.view.as_ref()?;
+        if !matches!(self.hit(None), Some(Hit::Grid(Panel::Editor, ..)))
+            || !start::shown(&self.state, &self.nvim.ui.lock().unwrap())
+        {
+            return None;
+        }
+        let cell = view.renderer.scene.cell();
+        let size = (cell.width, cell.height);
+        start::Page::new(view.layout.editor, size, self.state.recent.len())?
+            .at(self.mouse.x, self.mouse.y)
+    }
+
+    fn start(&mut self, item: start::Item) {
+        self.set_focus(Panel::Editor);
+        match item {
+            start::Item::Act(action) => self.act(action),
+            start::Item::Menu => {
+                let mut menu = Menu::new();
+                menu.shown = true;
+                self.overlay = Some(Overlay::Menu(menu));
+            }
+            start::Item::Recent(index) => {
+                if let Some(path) = self.state.recent.get(index).map(PathBuf::from) {
+                    self.ask(Ask::Open(path));
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
     /// `held` — tugma bosilgan panel: surish undan tashqariga chiqsa ham davom etadi.
     fn hit(&self, held: Option<Panel>) -> Option<Hit> {
         let view = self.view.as_ref()?;
@@ -656,10 +861,13 @@ impl App {
             if layout.tabs.contains(x, y) {
                 return Some(Hit::Tabs);
             }
+            if layout.shells.contains(x, y) {
+                return Some(Hit::Shells);
+            }
             if layout.tree.is_some_and(|a| a.contains(x, y)) {
                 return Some(Hit::Tree);
             }
-            if layout.status.contains(x, y) {
+            if layout.titlebar.contains(x, y) || layout.status.contains(x, y) {
                 return None;
             }
         }
@@ -720,13 +928,35 @@ impl App {
                 }
                 true
             }
+            Some(Hit::Shells) => {
+                let titles: Vec<&str> = self.shells.iter().map(|s| s.title.as_str()).collect();
+                let tabs = chrome::shell_tabs(&titles, view.layout.shells, cell.width);
+                let at = |(left, w): (i32, i32)| x >= left as f64 && x < (left + w) as f64;
+                let tab = tabs.iter().find(|t| at((t.0, t.1))).map(|t| t.2);
+                match tab.filter(|_| button == MouseButton::Left) {
+                    Some(chrome::ShellTab::New) => self.show_terminal(true),
+                    Some(chrome::ShellTab::Shell(index)) => {
+                        self.switch_shell(index);
+                        self.set_focus(Panel::Terminal);
+                    }
+                    None => {}
+                }
+                true
+            }
             Some(Hit::Tree) => {
+                let top = view.layout.tree.map_or(0, |a| a.y);
                 self.set_focus(Panel::Tree);
-                let ask = self.tree.click(y, cell.height);
+                let ask = self.tree.click(y - top as f64, cell.height);
                 self.ask(ask);
                 true
             }
-            Some(Hit::Grid(..)) => false,
+            Some(Hit::Grid(..)) => match self.start_at().filter(|_| button == MouseButton::Left) {
+                Some(item) => {
+                    self.start(item);
+                    true
+                }
+                None => false,
+            },
             None => true,
         }
     }
@@ -789,6 +1019,8 @@ impl App {
             })
             .flatten();
         self.dirty |= std::mem::replace(&mut self.mouse.close, close) != close;
+        let start = free.then(|| self.start_at()).flatten();
+        self.dirty |= std::mem::replace(&mut self.mouse.start, start) != start;
     }
 
     fn mouse_moved(&mut self, x: f64, y: f64) {
@@ -837,7 +1069,7 @@ impl App {
         }
         let (panel, row, col) = match hit {
             Hit::Tree => return self.tree.wheel(whole),
-            Hit::Tabs => return,
+            Hit::Tabs | Hit::Shells => return,
             Hit::Grid(panel, row, col, _) => (panel, row, col),
         };
         match self.term(panel) {
@@ -860,18 +1092,31 @@ impl App {
         // O'qish threadi `flush`da shu qulfni kutadi: kadr ~1 ms, shuning uchun ushlab turiladi.
         let ui = self.nvim.ui.lock().unwrap();
         let (focus, state) = (self.focus, &self.state);
-        let (terminal, claude) = (&self.terminal, &self.claude);
+        let (shells, shell, claude) = (&self.shells, self.shell, &self.claude);
+        let titles: Vec<&str> = shells.iter().map(|s| s.title.as_str()).collect();
         let tree = RefCell::new(&mut self.tree);
         let overlay = RefCell::new(&mut self.overlay);
         let toast_until = Cell::new(None);
         let (dismissed, hovered) = (self.dismissed, self.mouse.close);
+        let cell = view.renderer.scene.cell();
+        let page = start::shown(state, &ui)
+            .then(|| {
+                let size = (cell.width, cell.height);
+                start::Page::new(layout.editor, size, state.recent.len())
+            })
+            .flatten();
+        let row = self.mouse.start;
         let frame = view.renderer.draw(theme::BACKGROUND, theme::OPACITY, |scene| {
             let free =
                 !matches!(**overlay.borrow(), Some(Overlay::Picker(_))) && ui.cmdline.is_empty();
-            draw_nvim(scene, &ui, layout.editor, free && focus == Panel::Editor);
-            if let (Some(terminal), Some((area, rect))) = (terminal, layout.terminal) {
+            match &page {
+                Some(page) => page.draw(scene, state, row),
+                None => draw_nvim(scene, &ui, layout.editor, free && focus == Panel::Editor),
+            }
+            if let (Some(active), Some((area, rect))) = (shells.get(shell), layout.terminal) {
                 scene.back(area.x, area.y, area.w, 1, theme::DIVIDER);
-                terminal.draw(scene, rect, free && focus == Panel::Terminal);
+                chrome::draw_shells(scene, layout.shells, &titles, shell);
+                active.terminal.draw(scene, rect, free && focus == Panel::Terminal);
             }
             if let (Some(claude), Some((area, rect))) = (claude, layout.claude) {
                 scene.back(area.x, area.y, 1, area.h, theme::DIVIDER);
@@ -880,6 +1125,7 @@ impl App {
             if let Some(area) = layout.tree {
                 tree.borrow_mut().draw(scene, area, free && focus == Panel::Tree);
             }
+            chrome::draw_titlebar(scene, layout.titlebar);
             chrome::draw_tabs(scene, layout.tabs, state, hovered);
             let pending = overlay.borrow();
             let panel = match (&**pending, focus) {
@@ -916,7 +1162,7 @@ impl App {
                 }
             }
             Frame::Retry => self.dirty = true,
-            // Oyna yana ko'ringanda winit `RedrawRequested` yuboradi.
+            // Oyna yopiq: yana ko'ringanda `Occluded(false)` yoki `RedrawRequested` keladi.
             Frame::Skipped => {}
         }
     }
@@ -970,9 +1216,27 @@ impl ApplicationHandler<Wake> for App {
                 self.update_title();
                 self.dirty = true;
             }
-            Wake::TermRedraw => {
-                self.answered();
-                self.dirty |= self.open.terminal || self.open.claude;
+            // Ko'rinmayotgan terminal (masalan, orqadagi server) kadr chizdirmaydi.
+            Wake::TermRedraw(panel, id) => {
+                let visible = match panel {
+                    Panel::Claude => self.open.claude,
+                    _ => {
+                        self.open.terminal
+                            && self.shells.get(self.shell).is_some_and(|s| s.id == id)
+                    }
+                };
+                if visible {
+                    self.answered();
+                    self.dirty = true;
+                }
+            }
+            Wake::TermBusy(id, busy) => self.shell_checked(id, busy),
+            Wake::TermTitle(id, title) => {
+                if let Some(shell) = self.shells.iter_mut().find(|s| s.id == id) {
+                    let title = shell_title(&title);
+                    self.dirty |= self.open.terminal && shell.title != title;
+                    shell.title = title;
+                }
             }
             Wake::Trashed(path, Ok(())) => {
                 self.run("actions.deleted", vec![path.to_string_lossy().into_owned().into()]);
@@ -981,7 +1245,7 @@ impl ApplicationHandler<Wake> for App {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 self.warn(&format!("{name} o'chirilmadi: {e}"));
             }
-            Wake::TermExit(Panel::Claude) => {
+            Wake::TermExit(Panel::Claude, _) => {
                 self.claude = None;
                 self.open.claude = false;
                 self.relayout();
@@ -989,10 +1253,7 @@ impl ApplicationHandler<Wake> for App {
                     self.set_focus(Panel::Editor);
                 }
             }
-            Wake::TermExit(_) => {
-                self.terminal = None;
-                self.close_terminal();
-            }
+            Wake::TermExit(_, id) => self.shell_exited(id),
             Wake::NvimExit => el.exit(),
             Wake::Note(note) => self.note(note),
             Wake::Tree(number, rows) => {
@@ -1041,8 +1302,15 @@ impl ApplicationHandler<Wake> for App {
                 }
                 self.relayout();
             }
-            WindowEvent::ScaleFactorChanged { .. } => self.reload_font(),
+            // Mac'da ochilishda ham keladi, masshtab esa o'zgarmagan bo'ladi.
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if self.view.as_ref().is_some_and(|v| v.scale != scale_factor) {
+                    self.reload_font();
+                }
+            }
             WindowEvent::RedrawRequested => self.draw(),
+            // Yopiq turganda o'tkazib yuborilgan kadr (Mac'da `RedrawRequested` kelmaydi).
+            WindowEvent::Occluded(false) => self.dirty = true,
             WindowEvent::ModifiersChanged(mods) => self.mods = mods.state(),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 self.key(event, self.mods)
@@ -1072,6 +1340,16 @@ impl ApplicationHandler<Wake> for App {
             self.toast_until = None;
             self.dirty = true;
         }
+        // To'liq ekranga o'tganda oyna o'lchami o'zgarmasligi mumkin (Mac'da notch), sarlavha esa
+        // yo'qoladi: `Resized` kelmaydi.
+        let moved = |v: &View| {
+            // Juda past oynada joylashuv sarlavhani qisqartiradi: xuddi shunday solishtiriladi.
+            let room = v.layout.status.y as u32;
+            platform::titlebar(&v.window).min(room) != v.layout.titlebar.h
+        };
+        if self.view.as_ref().is_some_and(moved) {
+            self.relayout();
+        }
         let (true, Some(view)) = (self.dirty, &self.view) else {
             let idle = self.toast_until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
             return el.set_control_flow(idle);
@@ -1095,6 +1373,18 @@ fn button_name(button: MouseButton) -> Option<(&'static str, u8)> {
         MouseButton::Right => Some(("right", 2)),
         _ => None,
     }
+}
+
+/// Tabdagi nom: ishlayotgan buyruq. Bo'sh turgan shell odatda `men@kompyuter:papka` yoki
+/// papkani yozadi, bunda shell'ning o'z nomi qisqaroq va foydaliroq.
+fn shell_title(title: &str) -> String {
+    let title = title.trim();
+    let prompt = title.contains('@') && title.contains(':');
+    if title.is_empty() || prompt || title.starts_with(['~', '/']) {
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        return shell.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("shell").to_owned();
+    }
+    title.chars().filter(|c| !c.is_control()).collect()
 }
 
 fn draw_nvim(scene: &mut Scene, ui: &Ui, rect: Rect, focused: bool) {

@@ -114,6 +114,11 @@ impl Tree {
     }
 
     /// Nom yozilyapti: harflar buyruq emas.
+    /// Savol ham, matn maydoni ham ochiq emas.
+    pub fn idle(&self) -> bool {
+        self.prompt.is_none()
+    }
+
     pub fn typing(&self) -> bool {
         matches!(self.prompt, Some(Prompt::Create { .. } | Prompt::Rename { .. }))
     }

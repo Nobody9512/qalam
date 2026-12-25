@@ -12,6 +12,7 @@ pub enum Action {
     Grep,
     ToggleTree,
     ToggleTerminal,
+    NewTerminal,
     NewFile,
     Claude,
     /// Ichki Lua modulidagi funksiya: `modul.funksiya`.
@@ -56,7 +57,11 @@ static ROOT: &[Entry] = &[
             lua("e", "Kodni o'zgartirish", "rewrite.start"),
         ],
     ),
-    group("n", "Yangi", &[run("n", "Fayl", Action::NewFile)]),
+    group(
+        "n",
+        "Yangi",
+        &[run("n", "Fayl", Action::NewFile), run("t", "Terminal", Action::NewTerminal)],
+    ),
     group(
         "b",
         "Tab",

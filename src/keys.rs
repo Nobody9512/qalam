@@ -69,11 +69,14 @@ impl<'a> Press<'a> {
         })
     }
 
+    /// `Cmd` (`Super`) bilan birikma nvim'ga bormaydi: u tanimagan `<D-x>`ni oddiy `x` deb
+    /// bajaradi, ya'ni `Cmd+X` harf o'chirardi.
     pub fn nvim(&self) -> Option<String> {
+        if self.mods.super_key() {
+            return None;
+        }
         let mut mods = String::new();
-        for (on, prefix) in
-            [(self.ctrl(), "C-"), (self.mods.alt_key(), "A-"), (self.mods.super_key(), "D-")]
-        {
+        for (on, prefix) in [(self.ctrl(), "C-"), (self.mods.alt_key(), "A-")] {
             if on {
                 mods.push_str(prefix);
             }
@@ -127,6 +130,10 @@ impl<'a> Press<'a> {
                 if all || (kitty && chord) {
                     let base = self.chord_char(&self.base)?;
                     return Some(csi_u(base.to_ascii_lowercase() as u32));
+                }
+                // Dastur bu birikmani so'ramagan: `/` yoki `x` bo'lib yozilib qolmasin.
+                if self.mods.super_key() {
+                    return None;
                 }
                 if self.ctrl()
                     && let Some(byte) = self.chord_char(&self.key).and_then(control_byte)
@@ -307,6 +314,17 @@ mod tests {
             assert_eq!(press.nvim().as_deref(), Some(expected));
         }
         assert_eq!(named(NamedKey::Shift, S).nvim(), None);
+    }
+
+    #[test]
+    fn unknown_super_chords_type_nothing() {
+        for key in ["x", "s", "/"] {
+            let press = ch(key, ModifiersState::SUPER);
+            assert_eq!(press.nvim(), None);
+            assert_eq!(press.terminal(TermMode::NONE), None);
+            // Kitty protokolini so'ragan dastur birikmani to'liq oladi.
+            assert!(press.terminal(TermMode::DISAMBIGUATE_ESC_CODES).is_some());
+        }
     }
 
     #[test]

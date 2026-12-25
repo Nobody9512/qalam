@@ -20,6 +20,8 @@ pub const VIOLET: Color = rgb(0xb892f5);
 pub const TEAL: Color = rgb(0x4fd6c8);
 /// Yon panel, tablar va holat qatori: oyna fonidan biroz to'qroq.
 pub const CHROME: Color = [0x08, 0x0a, 0x12, 0x99];
+/// macOS sarlavha qatori: shaffof emas, oynaning ushlanadigan joyi ajralib turadi.
+pub const TITLEBAR: Color = rgb(0x171b2b);
 /// Suzuvchi oynalar.
 pub const RAISED: Color = rgb(0x171b2b);
 pub const SHADOW: Color = [0, 0, 0, 0x38];

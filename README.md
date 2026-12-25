@@ -4,7 +4,7 @@ Tez va yengil kod editori (Linux va macOS): editor, terminal va Claude Code bitt
 oynada. Ichida Neovim yadrosi ishlaydi, lekin pluginlarsiz: fayl paneli, tablar,
 qidiruv, menyu va kod tugatish oynasi Qalam'ning o'ziniki.
 
-Holati: Linux'da ishlaydi. macOS sinalmagan.
+Holati: Linux'da ishlaydi. macOS'da ishga tushadi, hali to'liq sinalmagan.
 
 ## O'rnatish
 Kerak: Rust, C kompilyator, `git`, `rg` (ripgrep), nvim 0.13, Nerd Font (JetBrainsMono).
@@ -25,6 +25,7 @@ Vim klavishlari odatdagidek, `jk` — `Esc`. Mac'da `Alt` o'rniga `Cmd`.
 | `Space ?` | Hamma amallar ro'yxati (`Space g ?` — faqat git va h.k.) |
 | `Space Space`, `Space /` | Fayl topish, matn qidirish |
 | `Space e` | Fayl paneli: `j/k/h/l`, `Enter`, `n` yangi, `r` nomini o'zgartirish, `d` savatga (so'raydi: `h` — ha) |
+| `1`–`5` | Boshlash sahifasida: oxirgi fayllar |
 | `Space n n` | Yangi fayl, joriy fayl yonida; oxiri `/` bo'lsa papka |
 | `Space b b` | Oxirgi ikki fayl orasida almashish |
 | `Shift+H/L`, `Space ,` | Yonidagi tab, ochiq fayllar ro'yxati |
@@ -34,8 +35,11 @@ Vim klavishlari odatdagidek, `jk` — `Esc`. Mac'da `Alt` o'rniga `Cmd`.
 | `]h` `[h`, `Space g d` | Git o'zgarishlari orasida yurish, diff |
 | `Space w \|`, `Space w -` | Oynani o'ngga yoki pastga bo'lish; `Space w d` yopadi |
 | `Space w h/j/k/l`, `Space w w` | Oynalar, fayl paneli va terminalga o'tish; navbat bilan aylanish |
-| `` Ctrl+` `` yoki `Ctrl+/`, `Alt+1/2/3` | Terminal; editor, terminal yoki Claude paneliga o'tish |
-| `Space a a` | Claude Code paneli: ochish, unga o'tish; ichida `Alt+3` yashiradi |
+| `Alt+1`, `Alt+2`, `Alt+3` | Editor, terminal, Claude paneli: ochadi yoki o'tadi; o'sha panelda turib bosilsa yashiradi. Terminal uchun `Cmd+/` (Linux: `Ctrl+/`) va `` Ctrl+` `` ham |
+| `Cmd+T` (Linux: `Ctrl+Shift+T`) | Yangi terminal; sichqonchada `+` |
+| `Cmd+W` (Linux: `Ctrl+Shift+W`) | Turgan joyni yopish: terminal tabi, fayl tabi yoki panel. Dastur ishlayotgan bo'lsa ikki marta |
+| `Cmd+Shift+[` `]` (Linux: `Ctrl+Shift+[` `]`) | Oldingi, keyingi tab: fayllar yoki terminallar |
+| `Space a a` | Claude Code paneli |
 | `Space a s` | Belgilangan qatorlarni (yoki butun faylni) Claude'ga yuborish |
 | `Tab` | AI taklifini yoki keyingi tahrirni qabul qilish; uzoqdagi tahrirga avval sakraydi |
 | `Space a e` | Belgilangan kodni (yoki joriy qatorni) ko'rsatma bilan o'zgartirish: `Enter` qabul, `Esc` rad |
