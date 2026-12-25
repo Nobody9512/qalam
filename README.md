@@ -72,3 +72,7 @@ o'zi loyihadagi fayllarni o'qiy oladi.
 - [Reja](docs/reja.md)
 - [Qarorlar va ochiq savollar](docs/qarorlar.md)
 - [Joriy holat](docs/STATUS.md)
+
+## Litsenziya
+MIT (`LICENSE`). `nvim/queries` ichidagi sintaksis qoidalari `nvim-treesitter` loyihasidan,
+Apache-2.0 (`nvim/queries/LICENSE`).
